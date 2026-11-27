@@ -57,6 +57,21 @@ export interface Booking {
   stornoBookings?: { id: string }[];
 }
 
+/**
+ * Spalte Einnahme (Soll) oder Ausgabe (Haben). Ein Storno ist eine Gegenbuchung
+ * mit getauschtem Soll/Haben; er steht wie im Kassenbuch-PDF und in DATEV
+ * (Generalumkehr) in der Spalte der Originalbuchung, mit Minus.
+ */
+export function bookingColumn(b: Pick<Booking, 'debitCredit' | 'isStorno'>): 'einnahme' | 'ausgabe' {
+  const originalSide = b.isStorno ? (b.debitCredit === 'S' ? 'H' : 'S') : b.debitCredit;
+  return originalSide === 'S' ? 'einnahme' : 'ausgabe';
+}
+
+function formatSignedAmount(b: Pick<Booking, 'amount' | 'isStorno'>): string {
+  const value = parseFloat(b.amount);
+  return (b.isStorno ? -value : value).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+}
+
 export function renderCellStyle(colId: ColumnId): React.CSSProperties | undefined {
   if (colId === 'receiptNumber') return { fontWeight: 600 };
   if (colId === 'einnahme') return { color: 'var(--color-success)' };
@@ -100,13 +115,8 @@ export function renderCell(
     case 'costCenter':
       return b.costCenter?.code || '–';
     case 'einnahme':
-      return b.debitCredit === 'S'
-        ? parseFloat(b.amount).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' })
-        : '';
     case 'ausgabe':
-      return b.debitCredit === 'H'
-        ? parseFloat(b.amount).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' })
-        : '';
+      return bookingColumn(b) === colId ? formatSignedAmount(b) : '';
     case 'status':
       return (
         <>
