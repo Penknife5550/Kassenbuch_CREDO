@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Prisma } from '@prisma/client';
-import { formatDatevDate, formatAmount, escapeField, formatTimestamp } from './datevExportService';
+import { formatDatevDate, formatAmount, escapeField, formatTimestamp, datevBuSchluessel } from './datevExportService';
 
 describe('datevExportService', () => {
   describe('formatDatevDate', () => {
@@ -134,5 +134,48 @@ describe('datevExportService', () => {
       const currentYear = new Date().getFullYear().toString();
       expect(result.substring(0, 4)).toBe(currentYear);
     });
+  });
+});
+
+describe('datevBuSchluessel (Storno als Generalumkehr)', () => {
+  it('laesst normale Buchungen unveraendert', () => {
+    expect(datevBuSchluessel(null, false)).toBe('');
+    expect(datevBuSchluessel('9', false)).toBe('9');
+  });
+
+  it('setzt fuer Stornos ohne Steuerschluessel 20', () => {
+    expect(datevBuSchluessel(null, true)).toBe('20');
+    expect(datevBuSchluessel('', true)).toBe('20');
+    expect(datevBuSchluessel('  ', true)).toBe('20');
+  });
+
+  it('setzt 2 vor einstellige Steuerschluessel', () => {
+    expect(datevBuSchluessel('9', true)).toBe('29');
+    expect(datevBuSchluessel('8', true)).toBe('28');
+    expect(datevBuSchluessel('3', true)).toBe('23');
+  });
+
+  it('bildet zweistellige Schluessel laut DATEV-Tabelle ab', () => {
+    expect(datevBuSchluessel('10', true)).toBe('60');
+    expect(datevBuSchluessel('19', true)).toBe('69');
+    expect(datevBuSchluessel('46', true)).toBe('86');
+    expect(datevBuSchluessel('49', true)).toBe('89');
+    expect(datevBuSchluessel('50', true)).toBe('70');
+    expect(datevBuSchluessel('59', true)).toBe('79');
+    expect(datevBuSchluessel('91', true)).toBe('31');
+    expect(datevBuSchluessel('95', true)).toBe('35');
+  });
+
+  it('ignoriert fuehrende Nullen', () => {
+    expect(datevBuSchluessel('09', true)).toBe('29');
+    expect(datevBuSchluessel('0', true)).toBe('20');
+    expect(datevBuSchluessel('00', true)).toBe('20');
+    expect(datevBuSchluessel('091', true)).toBe('31');
+  });
+
+  it('laesst Schluessel ohne Generalumkehr stehen statt den Export abzubrechen', () => {
+    expect(datevBuSchluessel('40', true)).toBe('40');
+    expect(datevBuSchluessel('29', true)).toBe('29');
+    expect(datevBuSchluessel('abc', true)).toBe('abc');
   });
 });

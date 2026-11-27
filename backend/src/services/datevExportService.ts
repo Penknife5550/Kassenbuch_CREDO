@@ -51,6 +51,50 @@ export function formatAmount(amount: Prisma.Decimal): string {
   return amount.toFixed(2).replace('.', ',');
 }
 
+/**
+ * BU-Schluessel fuer das DATEV-Feld 9.
+ *
+ * Ein Storno ist bei uns eine Gegenbuchung (gleiche Konten, Soll/Haben getauscht,
+ * Betrag positiv). Ohne Kennzeichen bucht DATEV das auf der Gegenseite und die
+ * Konten zeigen kein Minus. Mit Berichtigungsschluessel 2 (Generalumkehr) stellt
+ * DATEV die Korrektur auf der Seite der Originalbuchung mit Minus dar
+ * (DATEV-Leitfaden 5.0, Kap. 4.6 "Berichtigungsschluessel").
+ *
+ * Ein Storno wird dafuer wie bisher als Gegenbuchung exportiert (Soll/Haben
+ * getauscht); erst der Schluessel 2 macht daraus das Minus auf der Originalseite.
+ * Der Leitfaden beschreibt genau diese Eingabe: "Wiederholung des falschen
+ * Buchungssatzes und Eingabe des Umsatzbetrags mit umgekehrten Vorzeichen".
+ *
+ * Zuordnung fuer Stornos (fuehrende Nullen werden ignoriert, "09" = "9"):
+ *   ohne Steuerschluessel / 0 -> 20
+ *   einstellig 1-9            -> 2x   (z. B. 9 -> 29)
+ *   10-19 (EU)                -> 60-69
+ *   46                        -> 86
+ *   49                        -> 89
+ *   50-59 (individuell)       -> 70-79
+ *   91-95                     -> 31-35
+ * Fuer andere Schluessel gibt es keine Generalumkehr. Dann bleibt der Storno eine
+ * normale Gegenbuchung mit dem Original-Schluessel: Der Saldo stimmt, nur das
+ * Minus fehlt. So blockiert ein einzelner Storno nie den ganzen Export (ein
+ * Storno laesst sich nicht mehr aendern oder stornieren).
+ */
+export function datevBuSchluessel(taxKey: string | null, isStorno: boolean): string {
+  const key = (taxKey ?? '').trim();
+  if (!isStorno) return key;
+  if (key === '') return '20';
+  if (/^\d+$/.test(key)) {
+    const n = parseInt(key, 10);
+    if (n === 0) return '20';
+    if (n >= 1 && n <= 9) return `2${n}`;
+    if (n >= 10 && n <= 19) return String(n + 50);
+    if (n === 46) return '86';
+    if (n === 49) return '89';
+    if (n >= 50 && n <= 59) return String(n + 20);
+    if (n >= 91 && n <= 95) return String(n - 60);
+  }
+  return key;
+}
+
 export async function generateDatevExport(
   schoolId: string,
   dateFrom: Date,
@@ -150,7 +194,11 @@ export async function generateDatevExport(
     fields.push('""'); // WKZ Basis-Umsatz
     fields.push(b.account.accountNumber);
     fields.push(b.counterAccount.accountNumber);
-    fields.push(escapeField(b.taxKey || ''));
+    const buSchluessel = datevBuSchluessel(b.taxKey, b.isStorno);
+    if (b.isStorno && buSchluessel === (b.taxKey ?? '').trim()) {
+      console.warn(`DATEV-Export: Storno Beleg-Nr. ${b.receiptNumber} ohne Generalumkehr (Steuerschluessel "${b.taxKey}")`);
+    }
+    fields.push(escapeField(buSchluessel));
     fields.push(formatDatevDate(b.bookingDate));
     fields.push(escapeField(b.receiptNumber.toString()));
     fields.push('""'); // Belegfeld 2

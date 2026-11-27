@@ -58,6 +58,16 @@ const COL_X = [28, 68, 118, 260, 315, 370, 400, 468, 536];
 const COL_WIDTHS = [38, 48, 140, 52, 52, 28, 66, 66, 66];
 const HEADERS = ['Beleg', 'Datum', 'Buchungstext', 'Konto', 'Gegen', 'KSt', 'Einnahme', 'Ausgabe', 'Saldo'];
 
+/**
+ * Spalte im Kassenbuch: Einnahme (Soll) oder Ausgabe (Haben). Ein Storno ist
+ * eine Gegenbuchung mit getauschtem Soll/Haben; es gehoert in die Spalte der
+ * Originalbuchung und wird dort negativ gezaehlt.
+ */
+export function bookingColumn(b: { debitCredit: string; isStorno: boolean }): 'einnahme' | 'ausgabe' {
+  const originalSide = b.isStorno ? (b.debitCredit === 'S' ? 'H' : 'S') : b.debitCredit;
+  return originalSide === 'S' ? 'einnahme' : 'ausgabe';
+}
+
 export function generateKassenbuchPdf(options: PdfOptions) {
   const { bookings, dateFrom, dateTo, openingBalance } = options;
   const schoolName = toPdfText(options.schoolName);
@@ -173,15 +183,18 @@ export function generateKassenbuchPdf(options: PdfOptions) {
     doc.text(b.counterAccount.accountNumber, COL_X[4], y + 1, { width: COL_WIDTHS[4] });
     doc.text(toPdfText(b.costCenter?.code || ''), COL_X[5], y + 1, { width: COL_WIDTHS[5] });
 
-    // Einnahme / Ausgabe
-    if (b.debitCredit === 'S') {
+    // Einnahme / Ausgabe. Ein Storno steht in der Spalte der Originalbuchung
+    // mit Minus (Generalumkehr), nicht als Gegenbuchung in der anderen Spalte.
+    const col = bookingColumn(b);
+    const shown = b.isStorno ? `-${formatCurrency(b.amount)}` : formatCurrency(b.amount);
+    if (col === 'einnahme') {
       doc.fillColor(b.isStorno ? '#999999' : '#2E7D32');
-      doc.text(formatCurrency(b.amount), COL_X[6], y + 1, { width: COL_WIDTHS[6], align: 'right' });
+      doc.text(shown, COL_X[6], y + 1, { width: COL_WIDTHS[6], align: 'right' });
       doc.text('', COL_X[7], y + 1, { width: COL_WIDTHS[7], align: 'right' });
     } else {
       doc.fillColor(b.isStorno ? '#999999' : CREDO_RED);
       doc.text('', COL_X[6], y + 1, { width: COL_WIDTHS[6], align: 'right' });
-      doc.text(formatCurrency(b.amount), COL_X[7], y + 1, { width: COL_WIDTHS[7], align: 'right' });
+      doc.text(shown, COL_X[7], y + 1, { width: COL_WIDTHS[7], align: 'right' });
     }
 
     // Saldo
@@ -204,8 +217,8 @@ export function generateKassenbuchPdf(options: PdfOptions) {
   let totalEinnahmen = 0;
   let totalAusgaben = 0;
   for (const b of bookings) {
-    const amt = parseFloat(b.amount);
-    if (b.debitCredit === 'S') totalEinnahmen += amt;
+    const amt = b.isStorno ? -parseFloat(b.amount) : parseFloat(b.amount);
+    if (bookingColumn(b) === 'einnahme') totalEinnahmen += amt;
     else totalAusgaben += amt;
   }
 
