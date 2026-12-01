@@ -68,12 +68,12 @@ export function formatAmount(amount: Prisma.Decimal): string {
  * Zuordnung fuer Stornos (fuehrende Nullen werden ignoriert, "09" = "9"):
  *   ohne Steuerschluessel / 0 -> 20
  *   einstellig 1-9            -> 2x   (z. B. 9 -> 29)
- *   10-19 (EU)                -> 60-69
- *   46                        -> 86
- *   49                        -> 89
+ *   10-13, 15, 17-19 (EU)     -> 60-63, 65, 67-69
+ *   4x (ohne Automatik, 46, 47, 49) -> 8x
+ *   44 (el. Dienstleistungen) -> 48
  *   50-59 (individuell)       -> 70-79
- *   91-95                     -> 31-35
- * Fuer andere Schluessel gibt es keine Generalumkehr. Dann bleibt der Storno eine
+ *   9x (aufzuteilende VSt, 13b) -> 3x
+ * Fuer andere Schluessel nennt der Leitfaden keine Generalumkehr. Dann bleibt der Storno eine
  * normale Gegenbuchung mit dem Original-Schluessel: Der Saldo stimmt, nur das
  * Minus fehlt. So blockiert ein einzelner Storno nie den ganzen Export (ein
  * Storno laesst sich nicht mehr aendern oder stornieren).
@@ -86,11 +86,12 @@ export function datevBuSchluessel(taxKey: string | null, isStorno: boolean): str
     const n = parseInt(key, 10);
     if (n === 0) return '20';
     if (n >= 1 && n <= 9) return `2${n}`;
-    if (n >= 10 && n <= 19) return String(n + 50);
-    if (n === 46) return '86';
-    if (n === 49) return '89';
+    if ([10, 11, 12, 13, 15, 17, 18, 19].includes(n)) return String(n + 50);
+    if (n === 44) return '48';
+    if (n === 48) return key; // selbst schon die Generalumkehr zu 44
+    if (n >= 40 && n <= 49) return String(n + 40);
     if (n >= 50 && n <= 59) return String(n + 20);
-    if (n >= 91 && n <= 95) return String(n - 60);
+    if (n >= 90 && n <= 99) return String(n - 60);
   }
   return key;
 }

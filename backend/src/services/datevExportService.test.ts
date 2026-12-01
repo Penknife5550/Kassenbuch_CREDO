@@ -158,12 +158,17 @@ describe('datevBuSchluessel (Storno als Generalumkehr)', () => {
   it('bildet zweistellige Schluessel laut DATEV-Tabelle ab', () => {
     expect(datevBuSchluessel('10', true)).toBe('60');
     expect(datevBuSchluessel('19', true)).toBe('69');
+    expect(datevBuSchluessel('40', true)).toBe('80');
+    expect(datevBuSchluessel('44', true)).toBe('48');
     expect(datevBuSchluessel('46', true)).toBe('86');
+    expect(datevBuSchluessel('47', true)).toBe('87');
     expect(datevBuSchluessel('49', true)).toBe('89');
     expect(datevBuSchluessel('50', true)).toBe('70');
     expect(datevBuSchluessel('59', true)).toBe('79');
     expect(datevBuSchluessel('91', true)).toBe('31');
     expect(datevBuSchluessel('95', true)).toBe('35');
+    expect(datevBuSchluessel('90', true)).toBe('30');
+    expect(datevBuSchluessel('99', true)).toBe('39');
   });
 
   it('ignoriert fuehrende Nullen', () => {
@@ -174,7 +179,9 @@ describe('datevBuSchluessel (Storno als Generalumkehr)', () => {
   });
 
   it('laesst Schluessel ohne Generalumkehr stehen statt den Export abzubrechen', () => {
-    expect(datevBuSchluessel('40', true)).toBe('40');
+    expect(datevBuSchluessel('14', true)).toBe('14');
+    expect(datevBuSchluessel('16', true)).toBe('16');
+    expect(datevBuSchluessel('48', true)).toBe('48');
     expect(datevBuSchluessel('29', true)).toBe('29');
     expect(datevBuSchluessel('abc', true)).toBe('abc');
   });
