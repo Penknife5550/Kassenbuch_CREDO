@@ -42,6 +42,81 @@ export async function calculateCashBalanceTx(tx: TxClient, schoolId: string): Pr
   return result[0]?.balance ?? new Prisma.Decimal(0);
 }
 
+/** Bestand am Ende eines Tages; `day` als JJJJ-MM-TT. */
+export interface DayBalance {
+  day: string;
+  balance: Prisma.Decimal;
+}
+
+/**
+ * Bestand am Ende von `from` und jedes spaeteren Tages mit Buchungen. Alles
+ * davor steckt im ersten Wert. Das Datum wird als Text uebergeben: die Spalte
+ * ist ein DATE, Prisma schreibt dorthin den UTC-Tag.
+ */
+export async function dayBalancesFromTx(tx: TxClient, schoolId: string, from: Date): Promise<DayBalance[]> {
+  const fromKey = from.toISOString().slice(0, 10);
+  const rows = await (tx as unknown as PrismaClient).$queryRaw<DayBalance[]>`
+    SELECT to_char(t.day, 'YYYY-MM-DD') AS day,
+           SUM(SUM(t.signed)) OVER (ORDER BY t.day) AS balance
+    FROM (
+      SELECT GREATEST(booking_date, ${fromKey}::date) AS day,
+             CASE WHEN debit_credit = 'S' THEN amount ELSE -amount END AS signed
+      FROM bookings
+      WHERE school_id = ${schoolId}
+    ) t
+    GROUP BY t.day
+    ORDER BY t.day
+  `;
+  // Ohne Buchung bis zu diesem Tag ist die Kasse an ihm leer.
+  if (rows[0]?.day !== fromKey) return [{ day: fromKey, balance: new Prisma.Decimal(0) }, ...rows];
+  return rows;
+}
+
+function formatDayKey(day: string): string {
+  const [y, m, d] = day.split('-');
+  return `${d}.${m}.${y}`;
+}
+
+/**
+ * Stellt IN der Transaktion sicher, dass eine Ausgabe an ihrem Buchungsdatum
+ * und an jedem Tag danach gedeckt ist. Der Gesamtbestand allein reicht nicht:
+ * eine rueckdatierte Ausgabe waere mit Geld gedeckt, das erst spaeter in die
+ * Kasse kam, und das Kassenbuch zeigte an den Tagen dazwischen ein Minus.
+ *
+ * Wirft `BALANCE:<Meldung>` mit dem ersten Tag, an dem das Geld nicht reicht.
+ */
+export async function assertCashCovers(
+  tx: TxClient, schoolId: string, date: Date, amount: Prisma.Decimal,
+): Promise<void> {
+  const days = await dayBalancesFromTx(tx, schoolId, date);
+  const short = days.find((d) => new Prisma.Decimal(d.balance).lessThan(amount));
+  if (!short) return;
+  const available = new Prisma.Decimal(short.balance).toFixed(2).replace('.', ',');
+  if (short.day === startOfToday().toISOString().slice(0, 10)) {
+    throw new Error(`BALANCE:Kassenbestand darf nicht negativ werden. Aktueller Bestand: ${available} EUR`);
+  }
+  throw new Error(
+    `BALANCE:Kassenbestand darf nicht negativ werden. Bestand am ${formatDayKey(short.day)}: ${available} EUR. `
+    + 'Bitte zuerst fehlende Einnahmen erfassen oder das Buchungsdatum prüfen.',
+  );
+}
+
+/** Alle Tage eines Mandanten, an deren Ende der Bestand laut Buchungen im Minus liegt. */
+export async function findNegativeDays(schoolId: string): Promise<DayBalance[]> {
+  return prisma.$queryRaw<DayBalance[]>`
+    SELECT to_char(t.day, 'YYYY-MM-DD') AS day, t.balance
+    FROM (
+      SELECT booking_date AS day,
+             SUM(SUM(CASE WHEN debit_credit = 'S' THEN amount ELSE -amount END)) OVER (ORDER BY booking_date) AS balance
+      FROM bookings
+      WHERE school_id = ${schoolId}
+      GROUP BY booking_date
+    ) t
+    WHERE t.balance < 0
+    ORDER BY t.day
+  `;
+}
+
 /** Heute, 0 Uhr — dieselbe Rechnung wie fuer Buchungs- und Abschlussdatum. */
 function startOfToday(): Date {
   const today = new Date();
@@ -154,11 +229,7 @@ export async function createBookingInTx(tx: TxClient, input: NewBooking) {
   await assertDayOpen(tx, input.schoolId, input.bookingDate);
 
   if (input.debitCredit === 'H') {
-    const currentBalance = await calculateCashBalanceTx(tx, input.schoolId);
-    const newBalance = currentBalance.sub(input.amount);
-    if (newBalance.isNegative()) {
-      throw new Error(`BALANCE:Kassenbestand darf nicht negativ werden. Aktueller Bestand: ${currentBalance.toString()} EUR`);
-    }
+    await assertCashCovers(tx, input.schoolId, input.bookingDate, input.amount);
   }
 
   const receiptNumber = await getNextReceiptNumber(tx, input.schoolId);

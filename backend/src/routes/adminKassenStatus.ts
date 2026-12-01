@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../prismaClient';
 import { authenticate, requireAdmin } from '../middleware/auth';
-import { calculateCashBalance } from '../services/bookingService';
+import { calculateCashBalance, findNegativeDays } from '../services/bookingService';
 
 export const adminKassenStatusRouter = Router();
 adminKassenStatusRouter.use(authenticate, requireAdmin);
@@ -18,7 +18,7 @@ adminKassenStatusRouter.get('/', async (_req: Request, res: Response) => {
 
     const results = await Promise.all(
       schools.map(async (school) => {
-        const [balance, lastBooking, lastClosing] = await Promise.all([
+        const [balance, lastBooking, lastClosing, negativeDays] = await Promise.all([
           calculateCashBalance(school.id),
           prisma.booking.findFirst({
             where: { schoolId: school.id },
@@ -29,6 +29,7 @@ adminKassenStatusRouter.get('/', async (_req: Request, res: Response) => {
             where: { schoolId: school.id },
             orderBy: { closingDate: 'desc' },
           }),
+          findNegativeDays(school.id),
         ]);
 
         const isClosedToday = lastClosing
@@ -51,6 +52,7 @@ adminKassenStatusRouter.get('/', async (_req: Request, res: Response) => {
             ? { date: lastClosing.closingDate }
             : null,
           isClosedToday,
+          negativeDays: negativeDays.map((d) => ({ day: d.day, balance: d.balance.toString() })),
         };
       })
     );

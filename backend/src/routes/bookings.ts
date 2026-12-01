@@ -7,7 +7,7 @@ import { authenticate, getSchoolScope } from '../middleware/auth';
 import { logAudit } from '../services/auditService';
 import {
   getNextReceiptNumber, calculateCashBalance, calculateCashBalanceTx,
-  resolveBookingDate, createBookingInTx, assertAccountsUsable, assertCostCentersUsable, assertDayOpen, assertNotStornoed,
+  resolveBookingDate, createBookingInTx, assertAccountsUsable, assertCashCovers, assertCostCentersUsable, assertDayOpen, assertNotStornoed,
   bookingErrorToResponse,
 } from '../services/bookingService';
 import { generateKassenbuchPdf } from '../services/pdfService';
@@ -377,11 +377,13 @@ bookingsRouter.post('/split', async (req: Request, res: Response) => {
 
       // Balance check for Ausgabe (H)
       if (parsed.data.debitCredit === 'H') {
-        const currentBalance = await calculateCashBalanceTx(tx, schoolId);
-        const newBalance = currentBalance.sub(new Prisma.Decimal(parsed.data.totalAmount));
-        if (newBalance.isNegative()) {
-          throw new Error(`BALANCE:Kassenbestand darf nicht negativ werden. Aktueller Bestand: ${currentBalance.toString()} EUR`);
-        }
+        // Die Datenbank rundet jede Zeile auf Cent. Geprueft wird deshalb die
+        // Summe der gerundeten Zeilen, nicht der uebergebene Gesamtbetrag.
+        const bookedTotal = parsed.data.lines.reduce(
+          (sum, l) => sum.add(new Prisma.Decimal(l.amount).toDecimalPlaces(2)),
+          new Prisma.Decimal(0),
+        );
+        await assertCashCovers(tx, schoolId, bookingDate, bookedTotal);
       }
 
       // One receipt number for the entire split group

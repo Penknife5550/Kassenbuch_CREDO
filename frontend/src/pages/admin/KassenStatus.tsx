@@ -9,6 +9,7 @@ interface SchoolStatus {
   lastBooking: { date: string; createdAt: string; user: string } | null;
   lastDailyClosing: { date: string } | null;
   isClosedToday: boolean;
+  negativeDays: { day: string; balance: string }[];
 }
 
 export function KassenStatus() {
@@ -111,6 +112,19 @@ export function KassenStatus() {
                           }}>
                             {balance.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' })}
                           </span>
+                          {s.negativeDays.length > 0 && (
+                            <details style={{ fontSize: '0.75rem', color: 'var(--color-error)' }}>
+                              <summary style={{ cursor: 'pointer' }}>
+                                {s.negativeDays.length === 1 ? '1 Tag' : `${s.negativeDays.length} Tage`} im Minus
+                              </summary>
+                              {s.negativeDays.map((d) => (
+                                <div key={d.day}>
+                                  {d.day.split('-').reverse().join('.')}:{' '}
+                                  {parseFloat(d.balance).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' })}
+                                </div>
+                              ))}
+                            </details>
+                          )}
                         </td>
                         <td>
                           {s.lastBooking ? (

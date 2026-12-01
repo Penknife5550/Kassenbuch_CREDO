@@ -203,9 +203,13 @@ describe('bookingService', () => {
 
     function makeTx(balance: number, state: {
       closedThrough?: Date; costCenters?: Array<{ id: string; isActive: boolean }>; activeAccounts?: number;
+      laterDays?: Array<{ day: string; balance: Prisma.Decimal }>;
     } = {}) {
       return {
-        $queryRaw: vi.fn().mockResolvedValue([{ balance: new Prisma.Decimal(balance) }]),
+        $queryRaw: vi.fn().mockResolvedValue([
+          { day: '2024-03-15', balance: new Prisma.Decimal(balance) },
+          ...(state.laterDays ?? []),
+        ]),
         receiptSequence: { update: vi.fn().mockResolvedValue({ lastNumber: 43 }) },
         booking: { create: vi.fn().mockImplementation(({ data }) => Promise.resolve({ id: 'booking-1', ...data })) },
         dailyClosing: { findFirst: vi.fn().mockResolvedValue(state.closedThrough ? { closingDate: state.closedThrough } : null) },
@@ -248,6 +252,31 @@ describe('bookingService', () => {
       const tx = makeTx(100);
 
       await expect(createBookingInTx(tx as any, input)).resolves.toBeDefined();
+    });
+
+    it('weist eine rueckdatierte Ausgabe ab, die erst durch spaetere Einnahmen gedeckt ist', async () => {
+      const tx = makeTx(0, { laterDays: [{ day: '2024-03-20', balance: new Prisma.Decimal(500) }] });
+
+      await expect(createBookingInTx(tx as any, input)).rejects.toThrow(/Bestand am 15\.03\.2024: 0,00 EUR/);
+      expect(tx.booking.create).not.toHaveBeenCalled();
+    });
+
+    it('weist eine Ausgabe ab, die einen spaeteren Tag ins Minus braechte, und nennt ihn', async () => {
+      const tx = makeTx(200, {
+        laterDays: [
+          { day: '2024-03-18', balance: new Prisma.Decimal(60) },
+          { day: '2024-03-20', balance: new Prisma.Decimal(500) },
+        ],
+      });
+
+      await expect(createBookingInTx(tx as any, input)).rejects.toThrow(/Bestand am 18\.03\.2024: 60,00 EUR/);
+    });
+
+    it('behandelt eine Kasse ohne Buchung bis zum Datum als leer', async () => {
+      const tx = makeTx(0);
+      tx.$queryRaw.mockResolvedValue([{ day: '2024-03-20', balance: new Prisma.Decimal(500) }]);
+
+      await expect(createBookingInTx(tx as any, input)).rejects.toThrow(/Bestand am 15\.03\.2024: 0,00 EUR/);
     });
 
     it('prueft bei einer Einnahme keinen Kassenbestand', async () => {
